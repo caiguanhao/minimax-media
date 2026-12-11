@@ -60,6 +60,208 @@ cp -R /path/to/minimax-media .claude/skills/minimax-media
 
 Claude Code resolves `${CLAUDE_SKILL_DIR}` to the installed skill directory. The bundled `allowed-tools` rule scopes Bash to the CLI without granting broad shell access.
 
+## Prompt examples for Claude Code
+
+After installing the skill, you can talk to Claude Code naturally or start with `/minimax-media`. Prompts may be in English or Chinese. You do not need to memorize CLI flags: state the model, count, aspect ratio, resolution, duration, reference files, and output preferences, and Claude maps them to the CLI.
+
+The commands below use the repository-root form for readability. Inside Claude Code, the skill substitutes its own directory via `${CLAUDE_SKILL_DIR}`.
+
+MiniMax's prompt formula is **Subject + Action + Environment + Camera + Lighting/Style + Constraints**. For camera movement, name the move, amplitude, and speed (for example, "slow push in", "static wide shot", "truck left + pan right"). One main camera move per short clip is easier to control. For reference inputs, state each asset's job: identity, motion, camera path, style, or soundtrack.
+
+### 1. Text-to-image: batch, 16:9, 2K (official example)
+
+**Say in Claude Code:**
+
+> Use MiniMax to generate 4 images of an orange cat lying on a windowsill basking in the sun, warm afternoon light, film texture. Use 16:9 at 2K and save PNGs to the current directory.
+
+**Claude runs:**
+
+```bash
+python3 -I scripts/minimax_media.py image \
+  --prompt "An orange cat lying on a windowsill basking in the sun, warm afternoon light, film texture" \
+  --n 4 --aspect-ratio 16:9 --area 2K --output-format png
+```
+
+For an exact pixel size, say "1536x1024". For exact poster text, say "disable prompt enhancement" (then provide a size or fixed aspect ratio).
+
+### 2. Image editing with multiple references (official example)
+
+**Say in Claude Code:**
+
+> Edit `@cat.jpg` and `@shiba.jpg`: replace the cat in image 1 with the Shiba Inu in image 2, keep the background unchanged.
+
+**Claude runs:**
+
+```bash
+python3 -I scripts/minimax_media.py edit \
+  --prompt "Replace the cat in image 1 with the Shiba Inu in image 2, keep the background unchanged" \
+  --image cat.jpg --image shiba.jpg
+```
+
+Local images are base64-encoded automatically. Up to 16 reference images are supported; public URLs and `mm_file://` references also work.
+
+### 3. Text-to-video (official example)
+
+**Say in Claude Code:**
+
+> Generate a 5-second 768P 16:9 video with MiniMax-H3: a TikTok dancer dancing on a drone, doing flips and tricks, dynamic tracking shot, energetic lighting. Keep the audio.
+
+**Claude runs:**
+
+```bash
+python3 -I scripts/minimax_media.py video \
+  --prompt "A TikTok dancer is dancing on a drone, doing flips and tricks, dynamic tracking shot, energetic lighting" \
+  --model MiniMax-H3 --resolution 768P --duration 5 --ratio 16:9
+```
+
+Say "silent" or "no audio" to add `--no-audio`. Say "add an AIGC watermark" to add `--watermark`.
+
+### 4. First-frame image-to-video (official example)
+
+**Say in Claude Code:**
+
+> Animate `@dancers.jpg` into a 6-second video: contemporary dance, the people in the picture are performing contemporary dance, the camera slowly pushes in.
+
+**Claude runs:**
+
+```bash
+python3 -I scripts/minimax_media.py video \
+  --prompt "Contemporary dance, the people in the picture are performing contemporary dance, the camera slowly pushes in" \
+  --first-frame dancers.jpg --duration 6
+```
+
+First-frame mode follows the input image's aspect ratio; the CLI sends `ratio=adaptive`.
+
+### 5. First and last frame: a girl grows up (official example)
+
+**Say in Claude Code:**
+
+> Morph `@child.jpg` into `@adult.jpg` over 8 seconds: a little girl grows up, locked-off camera, soft natural light.
+
+**Claude runs:**
+
+```bash
+python3 -I scripts/minimax_media.py video \
+  --prompt "A little girl grows up, locked-off camera, soft natural light" \
+  --first-frame child.jpg --last-frame adult.jpg --duration 8
+```
+
+### 6. Reference-to-video: street dance (official example)
+
+**Say in Claude Code:**
+
+> Use `@person1.jpg` and `@person2.jpg` as the character references and `@dance.mp4` as the motion reference. Generate an 8-second 2K 16:9 video: the character performs street dance, following the motion in reference video 1.
+
+**Claude runs:**
+
+```bash
+python3 -I scripts/minimax_media.py video \
+  --prompt "The character performs street dance, following the motion in reference video 1; character appearance follows reference images 1 and 2" \
+  --reference-image person1.jpg --reference-image person2.jpg \
+  --reference-video dance.mp4 \
+  --model MiniMax-H3 --resolution 2K --ratio 16:9 --duration 8
+```
+
+Reference roles cannot be mixed with first/last-frame roles.
+
+### 7. Product reference + camera move + soundtrack
+
+**Say in Claude Code:**
+
+> Image 1 is the product, video 1 provides the camera move, audio 1 is the soundtrack. Generate a 6-second 768P clip; preserve the product's shape, material, and logo.
+
+**Claude runs:**
+
+```bash
+python3 -I scripts/minimax_media.py video \
+  --prompt "Image 1 is the product; preserve its shape, material, and logo. Use video 1 only for the camera path and pacing. Audio 1 is the soundtrack." \
+  --reference-image product.png --reference-video camera.mp4 --reference-audio track.mp3 \
+  --resolution 768P --duration 6
+```
+
+### 8. Best-quality video with MiniMax-H3-Max
+
+**Say in Claude Code:**
+
+> Use MiniMax-H3-Max with quality prompt expansion to generate an 8-second 768P video of a paper boat drifting across a pond, slow tracking shot, misty morning.
+
+**Claude runs:**
+
+```bash
+python3 -I scripts/minimax_media.py video \
+  --prompt "A paper boat drifting across a pond, slow tracking shot, misty morning" \
+  --model MiniMax-H3-Max --prompt-expansion quality \
+  --resolution 768P --duration 8
+```
+
+`--prompt-expansion` is available only on MiniMax-H3-Max. H3-Max durations are 5–15 seconds.
+
+### 9. Cheap drafts before the final render
+
+**Say in Claude Code:**
+
+> Give me a cheap draft first: one MiniMax-H3-Image-Highspeed image at 1K, then a final MiniMax-H3-Image at 2K once I approve. For video, use MiniMax-H3-Lite at 480P for a 4-second draft.
+
+**Claude runs:**
+
+```bash
+python3 -I scripts/minimax_media.py image \
+  --model MiniMax-H3-Image-Highspeed --area 1K \
+  --prompt "a red apple on a white background"
+
+python3 -I scripts/minimax_media.py image \
+  --model MiniMax-H3-Image --area 2K \
+  --prompt "a red apple on a white background"
+
+python3 -I scripts/minimax_media.py video \
+  --model MiniMax-H3-Lite --resolution 480P --duration 4 --ratio 16:9 \
+  --prompt "a corgi surfing at sunrise"
+```
+
+### 10. Long video task: start now, download later
+
+**Say in Claude Code:**
+
+> Start the video task now, give me the task ID, and download it when it finishes.
+
+**Claude runs:**
+
+```bash
+python3 -I scripts/minimax_media.py video \
+  --prompt "a corgi surfing at sunrise" --no-wait --json
+python3 -I scripts/minimax_media.py status <task_id> --wait --download --out-dir "$PWD"
+```
+
+Tasks are retained for 7 days. If a polling command times out, run `status` again.
+
+### 11. Dry-run before spending credits
+
+**Say in Claude Code:**
+
+> Dry-run this reference-to-video request first and show me the payload; do not call the API.
+
+**Claude runs:**
+
+```bash
+python3 -I scripts/minimax_media.py video \
+  --prompt "the character performs street dance, following the motion in reference video 1" \
+  --reference-video input.mp4 --dry-run
+```
+
+Base64 data is redacted in the dry-run output. Local `.mov` and other common video containers are converted to MP4 for API compatibility before the request is printed.
+
+### What the skill will not do
+
+- "Remove the background from this video" → Claude explains that MiniMax H3 generates new media and cannot produce an exact matte; it offers a reference-to-video approximation or a dedicated local matting tool.
+- "Crop this image to 1:1 before generating" → Claude uses `--aspect-ratio 1:1` and passes the original image; it does not crop the source.
+- "Trim this video to 5 seconds" or "add subtitles" → Claude asks you to prepare the source first; it does not edit video content.
+
+These examples are adapted from MiniMax's official H3 documentation and prompt guidance:
+
+- <https://platform.minimaxi.com/docs/guides/image-generation>
+- <https://platform.minimaxi.com/docs/guides/video-generation>
+- <https://platform.minimaxi.com/docs/guides/video-prompt>
+
 ## Use with other AI agents
 
 The skill is self-contained. No MCP server, plugin runtime, or network service is required.
@@ -143,7 +345,9 @@ The removal command only deletes the configured key if it still matches the curr
 
 Common options: `--base-url`, `--config-file`, `--json`, `--dry-run` (generation commands).
 
-## Examples
+## Direct CLI examples
+
+Use these commands when calling the CLI from a script or another agent. Claude Code users can use the natural-language examples above.
 
 ### Images
 
@@ -202,7 +406,8 @@ python3 -I scripts/minimax_media.py video \
 Video creation is fast, but polling can take minutes. The reliable pattern is:
 
 ```bash
-python3 -I scripts/minimax_media.py video --prompt "..." --no-wait --json
+python3 -I scripts/minimax_media.py video \
+  --prompt "a corgi surfing at sunrise" --no-wait --json
 python3 -I scripts/minimax_media.py status <task_id> --wait --download --out-dir "$PWD"
 ```
 
@@ -211,8 +416,11 @@ python3 -I scripts/minimax_media.py status <task_id> --wait --download --out-dir
 ### Validation without spending
 
 ```bash
-python3 -I scripts/minimax_media.py image --prompt "..." --dry-run
-python3 -I scripts/minimax_media.py video --prompt "..." --reference-video input.mov --dry-run
+python3 -I scripts/minimax_media.py image \
+  --prompt "a red apple on a white background" --dry-run
+python3 -I scripts/minimax_media.py video \
+  --prompt "the character performs street dance, following the motion in reference video 1" \
+  --reference-video input.mov --dry-run
 ```
 
 `--dry-run` validates parameters, converts local inputs, and prints the request payload with base64 data redacted. It never calls the API.
