@@ -265,19 +265,74 @@ These examples are adapted from MiniMax's official H3 documentation and prompt g
 
 ## Use with other AI agents
 
-The skill is self-contained. No MCP server, plugin runtime, or network service is required.
+The skill is self-contained. No MCP server, plugin runtime, or network service is required. Any agent that can run a shell command can use the CLI, and any agent that reads instruction files can be pointed at `SKILL.md` or `AGENTS.md`.
 
-- Point the agent at `SKILL.md` for full instructions and constraints.
-- Point it at `AGENTS.md` for a short entry point.
-- Or call the CLI directly from any language or automation:
+| File | What it is |
+|---|---|
+| `SKILL.md` | Full workflow, constraints, model matrix, and invocation rules. Provider-neutral; only the frontmatter is Claude Code-specific. |
+| `AGENTS.md` | Short entry point with the non-negotiable rules and quick commands. |
+| `scripts/minimax_media.py` | The standalone CLI. Standard library only; run with `python3 -I`. |
 
-```bash
-python3 -I scripts/minimax_media.py image --prompt "a red apple on a white background"
+Run the CLI from the repository root, or use an absolute path to `scripts/minimax_media.py`.
+
+### Tool-specific setup
+
+Keep the repository (clone, copy, or symlink) somewhere permanent, then wire it up:
+
+| Tool | Instruction file it reads | Setup |
+|---|---|---|
+| Claude Code | `SKILL.md` | Install as a skill (see above), or keep the repository in the project and point the agent at `SKILL.md`. |
+| Codex CLI | `AGENTS.md` | Open the repository as the working directory; a root `AGENTS.md` is picked up automatically. For every project, copy it to `~/.codex/AGENTS.md`. |
+| Cursor | `AGENTS.md` | Keep `AGENTS.md` at the project root; nested copies apply to their subtrees. Alternatively add a `.cursor/rules/*.mdc` rule that points to `SKILL.md`. |
+| Windsurf | `AGENTS.md` | Keep `AGENTS.md` at the workspace root; root-level files are always active. |
+| Gemini CLI | `GEMINI.md` | Add `@./AGENTS.md` to `GEMINI.md`, or add `AGENTS.md` to `context.fileName` in `.gemini/settings.json`. |
+| GitHub Copilot | `.github/copilot-instructions.md` | Add a pointer line: "For MiniMax image/video generation, read `AGENTS.md` and `SKILL.md`." |
+| Cline | `.clinerules` | Add the same pointer line. |
+| Any other agent | System prompt, tool description, or rules file | Include `SKILL.md` (more context) or `AGENTS.md` (shorter) and expose the CLI as a shell command. |
+
+For a one-line pointer, this is enough:
+
+```text
+For MiniMax image/video generation, read AGENTS.md and SKILL.md in /path/to/minimax-media,
+then run python3 -I /path/to/minimax-media/scripts/minimax_media.py.
 ```
 
-Run these commands from the repository root, or use an absolute path to `scripts/minimax_media.py`.
+### Register the CLI as a tool
 
-The CLI prints saved absolute paths to **stdout**; progress, warnings, partial failures, and a `[summary]` statistics block go to **stderr**. This makes it easy to capture results programmatically while still seeing usage and size information.
+Frameworks that register shell tools do not need to read the Markdown files; give them one allowlisted command:
+
+```text
+python3 -I /absolute/path/to/minimax-media/scripts/minimax_media.py <image|edit|video|status|config|set-key> [options]
+```
+
+Points to respect when wrapping it:
+
+- **Allowlist only this command.** Do not give the agent an unrestricted shell.
+- **Output contract.** stdout contains one saved absolute path per line, or a JSON object with `--json`. Progress, warnings, partial failures, and the `[summary]` statistics block go to stderr.
+- **Exit code 3 from `config`** means no API key is configured; `--dry-run` needs no key and makes no billed call.
+- **Timeouts.** Allow up to 600 seconds for `image` and `edit`. `video` returns quickly; for long jobs use `--no-wait`, then poll with `status <task_id> --wait --download`.
+
+Minimal Python integration:
+
+```python
+import json
+import subprocess
+
+CLI = "/absolute/path/to/minimax-media/scripts/minimax_media.py"
+completed = subprocess.run(
+    ["python3", "-I", CLI, "image",
+     "--prompt", "a red apple on a white background", "--json"],
+    capture_output=True, text=True, timeout=600, check=True,
+)
+result = json.loads(completed.stdout)
+paths = [entry["path"] for entry in result["saved"]]
+print(paths)
+print(completed.stderr, end="")  # progress and [summary]
+```
+
+### API key
+
+The key is shared by every agent. Configure it once with `set-key` or `MINIMAX_API_KEY`; the config file lives at `~/.claude/minimax/.env` (mode 600) even when the caller is not Claude Code. See [Configure the API key](#configure-the-api-key).
 
 ## Configure the API key
 
