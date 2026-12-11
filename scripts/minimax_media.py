@@ -97,6 +97,79 @@ CONVERTIBLE_VIDEO_SUFFIXES = {
 ALLOWED_VIDEO_CODECS = {"h264", "hevc", "h265"}
 ALLOWED_AUDIO_CODECS = {"aac", "mp3"}
 
+# Official MiniMax list prices, effective 2026-12. These are used only for
+# clearly-labelled estimates; the API itself does not return billing amounts.
+PRICING_DATE = "2026-12"
+PRICING_URLS = {
+    "CNY": "https://platform.minimaxi.com/docs/pricing/overview",
+    "USD": "https://platform.minimax.io/docs/pricing/overview",
+}
+
+IMAGE_PRICING = {
+    "CNY": {
+        "MiniMax-H3-Image": {"text": 15.0, "image_input": 10.0, "image_output": 25.0},
+        "MiniMax-H3-Image-Highspeed": {
+            "text": 15.0,
+            "image_input": 20.0,
+            "image_output": 50.0,
+        },
+    },
+    "USD": {
+        "MiniMax-H3-Image": {"text": 2.30, "image_input": 1.50, "image_output": 3.80},
+        "MiniMax-H3-Image-Highspeed": {
+            "text": 2.30,
+            "image_input": 3.00,
+            "image_output": 7.60,
+        },
+    },
+}
+
+VIDEO_PRICING = {
+    "CNY": {
+        "MiniMax-H3": {
+            "2K": {"output": 0.80, "input": 0.80, "image": 0.20},
+            "768P": {"output": 0.50, "input": 0.50, "image": 0.20},
+        },
+        "MiniMax-H3-Highspeed": {
+            "768P": {"output": 0.40, "input": 0.40, "image": 0.20},
+            "480P": {"output": 0.26, "input": 0.26, "image": 0.20},
+        },
+        "MiniMax-H3-Lite": {
+            "768P": {"output": 0.26, "input": 0.26, "image": 0.13},
+            "480P": {"output": 0.16, "input": 0.16, "image": 0.13},
+        },
+        "MiniMax-H3-Max": {
+            "768P": {"output": 0.50, "input": 0.97, "image": 0.50},
+            "480P": {"output": 0.33, "input": 0.37, "image": 0.50},
+        },
+    },
+    "USD": {
+        "MiniMax-H3": {
+            "2K": {"output": 0.13, "input": 0.13, "image": 0.04},
+            "768P": {"output": 0.08, "input": 0.08, "image": 0.04},
+            "480P": {"output": 0.038, "input": 0.038, "image": 0.04},
+        },
+        "MiniMax-H3-Highspeed": {
+            "768P": {"output": 0.06, "input": 0.06, "image": 0.03},
+            "480P": {"output": 0.04, "input": 0.04, "image": 0.03},
+        },
+        "MiniMax-H3-Lite": {
+            "768P": {"output": 0.04, "input": 0.04, "image": 0.02},
+            "480P": {"output": 0.025, "input": 0.025, "image": 0.02},
+        },
+        "MiniMax-H3-Max": {
+            "768P": {"output": 0.08, "input": 0.143, "image": 0.074},
+            "480P": {"output": 0.05, "input": 0.0553, "image": 0.074},
+        },
+    },
+}
+VIDEO_FREE_IMAGES = {
+    "MiniMax-H3": 5,
+    "MiniMax-H3-Highspeed": 5,
+    "MiniMax-H3-Lite": 5,
+    "MiniMax-H3-Max": 2,
+}
+
 
 class MiniMaxError(Exception):
     def __init__(
@@ -1029,12 +1102,375 @@ def emit_dry_run(kind: str, config: Config, url: str, payload: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Statistics and cost estimates
+# ---------------------------------------------------------------------------
+
+
+def human_size(num_bytes: int) -> str:
+    size = float(num_bytes or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            if unit == "B":
+                return f"{int(size)} B"
+            return f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} TB"
+
+
+def pixel_area(value: Optional[str]) -> int:
+    match = re.fullmatch(r"(\d+)[xX](\d+)", str(value or ""))
+    if not match:
+        return 0
+    return int(match.group(1)) * int(match.group(2))
+
+
+def pricing_currency(base_url: str) -> Optional[str]:
+    host = (urllib.parse.urlparse(base_url).hostname or "").lower().rstrip(".")
+    if host == "minimax.io" or host.endswith(".minimax.io"):
+        return "USD"
+    if (
+        host in ("minimax.cn", "minimaxi.com", "minimax.chat")
+        or host.endswith(".minimax.cn")
+        or host.endswith(".minimaxi.com")
+        or host.endswith(".minimax.chat")
+    ):
+        return "CNY"
+    return None
+
+
+def unknown_cost(note: str) -> dict:
+    return {
+        "estimated": False,
+        "amount": None,
+        "currency": None,
+        "pricing_date": PRICING_DATE,
+        "note": note,
+    }
+
+
+def estimate_image_cost(
+    model: Optional[str],
+    base_url: str,
+    usage: Optional[dict],
+    pixel_sizes: list,
+) -> dict:
+    currency = pricing_currency(base_url)
+    prices = IMAGE_PRICING.get(currency or "", {}).get(model or "")
+    if not prices:
+        return unknown_cost("Pricing is unavailable for this model or base URL.")
+    usage = usage or {}
+    details_in = usage.get("input_tokens_details") or {}
+    details_out = usage.get("output_tokens_details") or {}
+    text_tokens = details_in.get("text_tokens")
+    image_input_tokens = details_in.get("image_tokens")
+    image_output_tokens = details_out.get("image_tokens")
+    if text_tokens is None:
+        text_tokens = usage.get("input_tokens") or 0
+    if image_input_tokens is None:
+        image_input_tokens = 0
+    if image_output_tokens is None:
+        image_output_tokens = usage.get("output_tokens") or 0
+    if not any((text_tokens, image_input_tokens, image_output_tokens)):
+        return unknown_cost("The API did not return token usage for this request.")
+    amount = (
+        float(text_tokens) / 1_000_000 * prices["text"]
+        + float(image_input_tokens) / 1_000_000 * prices["image_input"]
+        + float(image_output_tokens) / 1_000_000 * prices["image_output"]
+    )
+    promo = any(pixel_area(size) >= 16_600_000 for size in pixel_sizes)
+    if promo:
+        amount *= 0.5
+    return {
+        "estimated": True,
+        "amount": round(amount, 4),
+        "currency": currency,
+        "pricing_date": PRICING_DATE,
+        "pricing_url": PRICING_URLS.get(currency),
+        "basis": "MiniMax list price",
+        "promo_applied": promo,
+        "note": "Estimate only; actual billing may differ. Verify in the MiniMax console.",
+    }
+
+
+def estimate_video_cost(
+    model: Optional[str],
+    resolution: Optional[str],
+    base_url: str,
+    task: Optional[dict],
+    requested_duration: Optional[int] = None,
+    payload_image_count: int = 0,
+) -> dict:
+    currency = pricing_currency(base_url)
+    prices = (
+        VIDEO_PRICING.get(currency or "", {})
+        .get(model or "", {})
+        .get(resolution or "")
+    )
+    if not prices:
+        return unknown_cost(
+            "Pricing is unavailable for this model, resolution, or base URL."
+        )
+    task = task or {}
+    usage = task.get("usage") or {}
+    usage_available = bool(usage)
+    output_seconds = usage.get("output_seconds")
+    if output_seconds is None:
+        output_seconds = task.get("duration") or requested_duration or 0
+    input_seconds = usage.get("input_seconds")
+    if input_seconds is None:
+        input_seconds = 0
+    input_images = usage.get("input_image_count")
+    if input_images is None:
+        input_images = payload_image_count
+    else:
+        input_images = max(int(input_images), payload_image_count)
+    free_images = VIDEO_FREE_IMAGES.get(model or "", 5)
+    extra_images = max(0, int(input_images) - free_images)
+    amount = (
+        float(output_seconds) * prices["output"]
+        + float(input_seconds) * prices["input"]
+        + extra_images * prices["image"]
+    )
+    return {
+        "estimated": True,
+        "amount": round(amount, 4),
+        "currency": currency,
+        "pricing_date": PRICING_DATE,
+        "pricing_url": PRICING_URLS.get(currency),
+        "basis": "MiniMax list price" if usage_available else "requested duration",
+        "usage_available": usage_available,
+        "assumptions": {
+            "output_seconds": output_seconds,
+            "input_seconds": input_seconds,
+            "input_images": int(input_images),
+            "free_input_images": free_images,
+            "extra_input_images": extra_images,
+        },
+        "note": "Estimate only; actual billing may differ. Verify in the MiniMax console.",
+    }
+
+
+def parse_rate(value: Optional[str]) -> Optional[float]:
+    if not value:
+        return None
+    try:
+        text = str(value)
+        if "/" in text:
+            numerator, denominator = text.split("/", 1)
+            denominator_value = float(denominator)
+            if denominator_value == 0:
+                return None
+            return round(float(numerator) / denominator_value, 3)
+        return round(float(text), 3)
+    except (TypeError, ValueError):
+        return None
+
+
+def probe_media_info(path: Path) -> Optional[dict]:
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    command = [
+        ffprobe,
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration,size,format_name",
+        "-show_entries",
+        "stream=codec_type,codec_name,width,height,r_frame_rate",
+        "-of",
+        "json",
+        str(path),
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=30,
+        )
+        data = json.loads(result.stdout.decode("utf-8", "replace"))
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        OSError,
+        json.JSONDecodeError,
+    ):
+        return None
+    fmt = data.get("format") or {}
+    streams = data.get("streams") or []
+    video_stream = next(
+        (stream for stream in streams if stream.get("codec_type") == "video"), {}
+    )
+    audio_stream = next(
+        (stream for stream in streams if stream.get("codec_type") == "audio"), {}
+    )
+    duration = fmt.get("duration")
+    try:
+        duration = round(float(duration), 3) if duration is not None else None
+    except (TypeError, ValueError):
+        duration = None
+    return {
+        "duration_seconds": duration,
+        "width": video_stream.get("width"),
+        "height": video_stream.get("height"),
+        "fps": parse_rate(video_stream.get("r_frame_rate")),
+        "video_codec": video_stream.get("codec_name"),
+        "audio_codec": audio_stream.get("codec_name"),
+        "format_name": fmt.get("format_name"),
+    }
+
+
+def format_cost(cost: Optional[dict]) -> str:
+    if not isinstance(cost, dict) or cost.get("amount") is None:
+        note = (cost or {}).get("note") or "Cost is not returned by the API."
+        return f"unavailable ({note})"
+    currency = cost.get("currency") or ""
+    amount = float(cost["amount"])
+    if currency == "CNY":
+        text = f"≈¥{amount:.2f}"
+    elif currency == "USD":
+        text = f"≈${amount:.4f}"
+    else:
+        text = f"≈{amount:.4f} {currency}".strip()
+    suffix = " (estimated list price; verify in MiniMax console)"
+    if cost.get("promo_applied"):
+        suffix = " (estimated list price with 4K promo; verify in MiniMax console)"
+    return text + suffix
+
+
+def build_summary(
+    kind: str,
+    model: Optional[str],
+    files: list,
+    usage: Optional[dict],
+    cost: Optional[dict],
+    request_id: Optional[str] = None,
+    task_id: Optional[str] = None,
+    status: Optional[str] = None,
+    elapsed_seconds: Optional[float] = None,
+    errors: Optional[list] = None,
+    media: Optional[dict] = None,
+) -> dict:
+    total_bytes = sum(int(item.get("bytes") or 0) for item in files)
+    summary = {
+        "kind": kind,
+        "model": model,
+        "status": status,
+        "request_id": request_id,
+        "task_id": task_id,
+        "elapsed_seconds": (
+            round(elapsed_seconds, 2) if elapsed_seconds is not None else None
+        ),
+        "file_count": len(files),
+        "total_bytes": total_bytes,
+        "total_human_size": human_size(total_bytes),
+        "files": files,
+        "usage": usage or {},
+        "cost": cost,
+    }
+    if media is not None:
+        summary["media"] = media
+    if errors:
+        summary["errors"] = errors
+    return summary
+
+
+def print_summary(summary: Optional[dict]) -> None:
+    if not summary:
+        return
+    kind = summary.get("kind", "task")
+    first = [f"[summary] {kind}", f"model={summary.get('model') or 'unknown'}"]
+    if summary.get("task_id"):
+        first.append(f"task={summary['task_id']}")
+    if summary.get("request_id"):
+        first.append(f"request={summary['request_id']}")
+    if summary.get("status"):
+        first.append(f"status={summary['status']}")
+    first.append(f"files={summary.get('file_count', 0)}")
+    first.append(f"total={summary.get('total_human_size')}")
+    if summary.get("elapsed_seconds") is not None:
+        first.append(f"elapsed={summary['elapsed_seconds']}s")
+    log(" ".join(first))
+
+    media = summary.get("media") or {}
+    if kind == "image":
+        sizes = [str(size) for size in (media.get("pixel_sizes") or []) if size]
+        log(
+            f"[summary] images={media.get('count', summary.get('file_count', 0))} "
+            f"sizes={', '.join(sizes) or 'unknown'} "
+            f"requested_n={media.get('requested_n', '?')}"
+        )
+    elif kind == "video":
+        actual = media.get("actual") or {}
+        actual_parts = []
+        if actual.get("width") and actual.get("height"):
+            actual_parts.append(f"{actual['width']}x{actual['height']}")
+        if actual.get("fps") is not None:
+            actual_parts.append(f"{actual['fps']}fps")
+        if actual.get("duration_seconds") is not None:
+            actual_parts.append(f"{actual['duration_seconds']}s")
+        if actual.get("video_codec"):
+            actual_parts.append(str(actual["video_codec"]))
+        actual_text = (
+            " ".join(actual_parts) + f" audio={actual.get('audio_codec') or 'none'}"
+            if actual_parts
+            else "unknown"
+        )
+        log(
+            f"[summary] resolution={media.get('resolution') or '?'} "
+            f"ratio={media.get('ratio') or '?'} "
+            f"requested={media.get('requested_duration_seconds') or '?'}s "
+            f"actual={actual_text}"
+        )
+
+    usage = summary.get("usage") or {}
+    usage_bits = []
+    for key in (
+        "generated_images",
+        "total_tokens",
+        "input_tokens",
+        "output_tokens",
+        "total_seconds",
+        "input_seconds",
+        "output_seconds",
+        "input_image_count",
+        "prompt_tokens",
+        "completion_tokens",
+    ):
+        if usage.get(key) is not None:
+            usage_bits.append(f"{key}={usage[key]}")
+    if usage_bits:
+        log("[summary] usage " + " ".join(usage_bits))
+
+    for item in summary.get("files") or []:
+        details = [item.get("human_size") or human_size(item.get("bytes") or 0)]
+        if item.get("pixel_size"):
+            details.append(str(item["pixel_size"]))
+        file_media = item.get("media") or {}
+        if file_media.get("width") and file_media.get("height"):
+            details.append(f"{file_media['width']}x{file_media['height']}")
+        if file_media.get("duration_seconds") is not None:
+            details.append(f"{file_media['duration_seconds']}s")
+        log(f"[summary] file={item.get('path')} ({', '.join(details)})")
+
+    if summary.get("errors"):
+        log(f"[summary] errors={len(summary['errors'])} (see details above)")
+    log("[summary] cost=" + format_cost(summary.get("cost")))
+
+
+# ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
 
 
 def save_image_response(
-    parsed: Any, args: argparse.Namespace, config: Config, payload: dict
+    parsed: Any,
+    args: argparse.Namespace,
+    config: Config,
+    payload: dict,
+    started: Optional[float] = None,
 ) -> int:
     if not isinstance(parsed, dict):
         raise MiniMaxError("Unexpected response from the image API.", EXIT_ERROR)
@@ -1092,11 +1528,16 @@ def save_image_response(
             {
                 "path": str(path.resolve()),
                 "bytes": size,
+                "human_size": human_size(size),
                 "index": index,
+                "pixel_size": item.get("size"),
+                "output_format": ext,
                 "url": item.get("url"),
             }
         )
 
+    usage = parsed.get("usage") or {}
+    pixel_sizes = [entry.get("pixel_size") for entry in saved if entry.get("pixel_size")]
     result = {
         "ok": bool(saved),
         "kind": "image",
@@ -1105,13 +1546,36 @@ def save_image_response(
         "request_id": parsed.get("request_id"),
         "saved": saved,
         "errors": errors,
-        "usage": parsed.get("usage") or {},
+        "usage": usage,
     }
+    summary = build_summary(
+        kind="image",
+        model=payload.get("model"),
+        files=saved,
+        usage=usage,
+        cost=estimate_image_cost(
+            payload.get("model"), config.base_url, usage, pixel_sizes
+        ),
+        request_id=parsed.get("request_id"),
+        status="succeeded" if saved else "failed",
+        elapsed_seconds=(
+            time.monotonic() - started if started is not None else None
+        ),
+        errors=errors,
+        media={
+            "kind": "image",
+            "count": len(saved),
+            "pixel_sizes": pixel_sizes,
+            "requested_n": payload.get("n"),
+        },
+    )
+    result["summary"] = summary
     if getattr(args, "json", False):
         emit_json(result)
     else:
         for entry in saved:
             print(entry["path"])
+    print_summary(summary)
 
     if not saved:
         raise MiniMaxError("All images failed; see the errors above.", EXIT_ERROR)
@@ -1126,8 +1590,9 @@ def run_image(args: argparse.Namespace) -> int:
         emit_dry_run("image", config, url, payload)
         return EXIT_OK
     resolve_out_dir(args)
+    started = time.monotonic()
     parsed, _, _ = api_request("POST", url, config.api_key, payload, timeout=620.0)
-    return save_image_response(parsed, args, config, payload)
+    return save_image_response(parsed, args, config, payload, started=started)
 
 
 def run_edit(args: argparse.Namespace) -> int:
@@ -1138,8 +1603,9 @@ def run_edit(args: argparse.Namespace) -> int:
         emit_dry_run("edit", config, url, payload)
         return EXIT_OK
     resolve_out_dir(args)
+    started = time.monotonic()
     parsed, _, _ = api_request("POST", url, config.api_key, payload, timeout=620.0)
-    return save_image_response(parsed, args, config, payload)
+    return save_image_response(parsed, args, config, payload, started=started)
 
 
 def validate_poll_options(interval: float, timeout: float) -> None:
@@ -1207,6 +1673,7 @@ def save_video_result(
     config: Config,
     payload: Optional[dict],
     task_id: str,
+    started: Optional[float] = None,
 ) -> int:
     content = task.get("content") or {}
     url = content.get("url") if isinstance(content, dict) else None
@@ -1226,25 +1693,91 @@ def save_video_result(
         path.unlink(missing_ok=True)
         raise
 
-    saved = [{"path": str(path.resolve()), "bytes": size, "url": url}]
+    media_info = probe_media_info(path)
+    saved = [
+        {
+            "path": str(path.resolve()),
+            "bytes": size,
+            "human_size": human_size(size),
+            "url": url,
+            "media": media_info or {},
+        }
+    ]
+    model = task.get("model") or (payload or {}).get("model")
+    resolution = task.get("resolution") or (payload or {}).get("resolution")
+    usage = task.get("usage") or {}
+    payload_image_count = sum(
+        1
+        for item in (payload or {}).get("content", [])
+        if item.get("type") == "image_url"
+    )
+    created_at = task.get("created_at")
+    updated_at = task.get("updated_at")
+    generation_seconds = None
+    if isinstance(created_at, (int, float)) and isinstance(updated_at, (int, float)):
+        generation_seconds = round(float(updated_at) - float(created_at), 2)
+    summary = build_summary(
+        kind="video",
+        model=model,
+        files=saved,
+        usage=usage,
+        cost=estimate_video_cost(
+            model,
+            resolution,
+            config.base_url,
+            task,
+            requested_duration=task.get("duration")
+            or (payload or {}).get("duration"),
+            payload_image_count=payload_image_count,
+        ),
+        task_id=task_id,
+        status=task.get("status", "succeeded"),
+        elapsed_seconds=(
+            time.monotonic() - started if started is not None else None
+        ),
+        media={
+            "kind": "video",
+            "resolution": resolution,
+            "ratio": task.get("ratio") or (payload or {}).get("ratio"),
+            "requested_duration_seconds": task.get("duration")
+            or (payload or {}).get("duration"),
+            "task_type": task.get("task_type"),
+            "modality": task.get("modality"),
+            "created_at": created_at,
+            "updated_at": updated_at,
+            "generation_seconds": generation_seconds,
+            "actual": media_info,
+        },
+    )
     result = {
         "ok": True,
         "kind": "video",
         "task_id": task_id,
         "status": task.get("status", "succeeded"),
-        "model": task.get("model") or (payload or {}).get("model"),
+        "model": model,
         "base_url": config.base_url,
         "saved": saved,
         "task": {
             key: task.get(key)
-            for key in ("resolution", "duration", "ratio", "usage")
+            for key in (
+                "resolution",
+                "duration",
+                "ratio",
+                "usage",
+                "created_at",
+                "updated_at",
+                "task_type",
+                "modality",
+            )
             if task.get(key) is not None
         },
+        "summary": summary,
     }
     if getattr(args, "json", False):
         emit_json(result)
     else:
         print(saved[0]["path"])
+    print_summary(summary)
     return EXIT_OK
 
 
@@ -1259,6 +1792,7 @@ def run_video(args: argparse.Namespace) -> int:
         validate_poll_options(args.poll_interval, args.timeout)
         resolve_out_dir(args)
 
+    started = time.monotonic()
     parsed, _, _ = api_request("POST", url, config.api_key, payload, timeout=60.0)
     task_id = parsed.get("task_id") if isinstance(parsed, dict) else None
     if not task_id:
@@ -1281,11 +1815,12 @@ def run_video(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     task = poll_video(config, task_id, args.poll_interval, args.timeout)
-    return save_video_result(task, args, config, payload, task_id)
+    return save_video_result(task, args, config, payload, task_id, started=started)
 
 
 def run_status(args: argparse.Namespace) -> int:
     config = resolve_config(args, require_key=True)
+    started = time.monotonic()
     task_id = args.task_id
     quoted_id = urllib.parse.quote(task_id, safe="")
     url = f"{config.base_url}/v2/query/video_generation/{quoted_id}"
@@ -1315,7 +1850,9 @@ def run_status(args: argparse.Namespace) -> int:
     content_url = content.get("url") if isinstance(content, dict) else None
 
     if args.download and status == "succeeded":
-        return save_video_result(task, args, config, None, task_id)
+        return save_video_result(
+            task, args, config, None, task_id, started=started
+        )
 
     result = {
         "ok": status == "succeeded",
@@ -1327,16 +1864,68 @@ def run_status(args: argparse.Namespace) -> int:
         "url": content_url,
         "task": {
             key: task.get(key)
-            for key in ("resolution", "duration", "ratio", "usage")
+            for key in (
+                "resolution",
+                "duration",
+                "ratio",
+                "usage",
+                "created_at",
+                "updated_at",
+                "task_type",
+                "modality",
+            )
             if task.get(key) is not None
         },
     }
+    summary = None
+    if status == "succeeded":
+        resolution = task.get("resolution")
+        usage = task.get("usage") or {}
+        created_at = task.get("created_at")
+        updated_at = task.get("updated_at")
+        generation_seconds = None
+        if isinstance(created_at, (int, float)) and isinstance(
+            updated_at, (int, float)
+        ):
+            generation_seconds = round(float(updated_at) - float(created_at), 2)
+        summary = build_summary(
+            kind="video",
+            model=task.get("model"),
+            files=[],
+            usage=usage,
+            cost=estimate_video_cost(
+                task.get("model"),
+                resolution,
+                config.base_url,
+                task,
+                requested_duration=task.get("duration"),
+            ),
+            task_id=task_id,
+            status=status,
+            elapsed_seconds=time.monotonic() - started,
+            media={
+                "kind": "video",
+                "resolution": resolution,
+                "ratio": task.get("ratio"),
+                "requested_duration_seconds": task.get("duration"),
+                "task_type": task.get("task_type"),
+                "modality": task.get("modality"),
+                "created_at": created_at,
+                "updated_at": updated_at,
+                "generation_seconds": generation_seconds,
+                "actual": None,
+            },
+        )
+        result["summary"] = summary
+
     if args.json:
         emit_json(result)
     else:
         print(f"status={status}")
         if content_url:
             print(f"url={content_url}")
+    if summary:
+        print_summary(summary)
     return EXIT_OK
 
 

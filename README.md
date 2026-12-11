@@ -9,6 +9,7 @@ Generate and edit images and generate videos with the [MiniMax H3 API](https://p
 - Text-to-video, first/last-frame image-to-video, and multimodal reference-to-video (image/video/audio)
 - Asynchronous video tasks with polling, timeout recovery, and automatic download
 - Local output naming, collision avoidance, and partial-failure reporting
+- Per-task summary with token usage, media metadata, file sizes, elapsed time, and an estimated cost
 - Automatic video container conversion to MP4 (ffmpeg; stream copy when possible)
 - No third-party Python packages; standard library only
 - API key from an environment variable or a 600-permission config file
@@ -62,7 +63,7 @@ Claude Code resolves `${CLAUDE_SKILL_DIR}` to the installed skill directory. The
 
 ## Prompt examples for Claude Code
 
-After installing the skill, you can talk to Claude Code naturally or start with `/minimax-media`. Prompts may be in English or Chinese. You do not need to memorize CLI flags: state the model, count, aspect ratio, resolution, duration, reference files, and output preferences, and Claude maps them to the CLI.
+After installing the skill, you can talk to Claude Code naturally or start with `/minimax-media`. Prompts may be in English or Chinese. You do not need to memorize CLI flags: state the model, count, aspect ratio, resolution, duration, reference files, and output preferences, and Claude maps them to the CLI. After each task, Claude reports the `[summary]` block: token usage, image/video metadata, file size, elapsed time, and an estimated cost.
 
 The commands below use the repository-root form for readability. Inside Claude Code, the skill substitutes its own directory via `${CLAUDE_SKILL_DIR}`.
 
@@ -276,7 +277,7 @@ python3 -I scripts/minimax_media.py image --prompt "a red apple on a white backg
 
 Run these commands from the repository root, or use an absolute path to `scripts/minimax_media.py`.
 
-The CLI prints saved absolute paths to **stdout**; progress, warnings, and partial failures go to **stderr**. This makes it easy to capture results programmatically.
+The CLI prints saved absolute paths to **stdout**; progress, warnings, partial failures, and a `[summary]` statistics block go to **stderr**. This makes it easy to capture results programmatically while still seeing usage and size information.
 
 ## Configure the API key
 
@@ -427,7 +428,90 @@ python3 -I scripts/minimax_media.py video \
 
 ### JSON output
 
-Add `--json` to generation, status, and config commands. Saved file paths, request IDs, errors, and usage are returned in a structured object.
+Add `--json` to generation, status, and config commands. Saved file paths, request IDs, errors, usage, and a normalized `summary` object are returned in a structured response. The `summary` is also printed to stderr in human-readable form.
+
+## Task statistics
+
+Every completed image or video task reports:
+
+- model, request ID or task ID, and status
+- image count and pixel dimensions, or video resolution/aspect ratio/requested duration/actual file duration/fps/codecs
+- usage: token counts, input/output seconds, and input image count
+- saved file paths, bytes, human-readable size, and elapsed time
+- estimated cost and currency when pricing is available
+
+Example:
+
+```text
+[summary] video model=MiniMax-H3 task=... status=succeeded files=1 total=509.8 KB elapsed=136.2s
+[summary] resolution=768P ratio=1:1 requested=4s actual=768x768 24fps 4.458s h264 audio=none
+[summary] usage total_tokens=260392 total_seconds=8 input_seconds=4 output_seconds=4 ...
+[summary] file=/path/video.mp4 (509.8 KB, 768x768, 4.458s)
+[summary] cost=≈¥4.00 (estimated list price; verify in MiniMax console)
+```
+
+The `--json` response contains the same data under `summary`:
+
+```json
+{
+  "summary": {
+    "kind": "video",
+    "model": "MiniMax-H3",
+    "task_id": "...",
+    "status": "succeeded",
+    "elapsed_seconds": 136.2,
+    "file_count": 1,
+    "total_bytes": 522057,
+    "total_human_size": "509.8 KB",
+    "files": [
+      {
+        "path": "/path/video.mp4",
+        "bytes": 522057,
+        "human_size": "509.8 KB",
+        "media": {
+          "width": 768,
+          "height": 768,
+          "duration_seconds": 4.458,
+          "fps": 24,
+          "video_codec": "h264",
+          "audio_codec": null
+        }
+      }
+    ],
+    "usage": {
+      "total_tokens": 260392,
+      "total_seconds": 8,
+      "input_seconds": 4,
+      "output_seconds": 4
+    },
+    "cost": {
+      "estimated": true,
+      "amount": 4.0,
+      "currency": "CNY",
+      "pricing_date": "2026-12",
+      "note": "Estimate only; actual billing may differ. Verify in the MiniMax console."
+    }
+  }
+}
+```
+
+### About the cost estimate
+
+The MiniMax generation API does not return billing amounts. The CLI computes an estimate from official list prices effective **2026-12**:
+
+- China (`api.minimax.cn`): CNY
+- International (`api.minimax.io`): USD
+- Images: token rates for text input, image input, and image output; the limited-time 4K promotion is applied when the delivered image is at least 16.6 million pixels
+- Videos: per-second output and input-video rates, plus input-image charges after the free allowance (5 images for H3/Highspeed/Lite, 2 for H3-Max)
+
+Estimates are for convenience only; actual charges may differ. Verify charges in the MiniMax console.
+
+Official pricing pages:
+
+- <https://platform.minimaxi.com/docs/pricing/overview>
+- <https://platform.minimax.io/docs/pricing/overview>
+
+If the base URL is a custom proxy or the model/resolution is not in the pricing table, `summary.cost.estimated` is `false` and `amount` is `null`.
 
 ## Models
 

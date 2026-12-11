@@ -14,6 +14,7 @@ This repository is an AI-agent skill and standalone CLI for MiniMax H3 image and
 - Do not pre-process source images or videos (crop, resize, denoise, color grade, extract frames, remove background, add subtitles/watermarks, etc.). The only allowed transformation is container/codec conversion to MP4 for API compatibility.
 - Do not install packages or download models to work around these limits. Explain the limitation and offer a reference-to-video approximation or an external tool.
 - Never print or echo API keys or `ANTHROPIC_AUTH_TOKEN`.
+- After each completed task, report the `[summary]` statistics: token usage, media metadata, file sizes, elapsed time, and estimated cost. Cost is an estimate from MiniMax list prices; the API does not return billing amounts.
 
 ## Quick commands
 

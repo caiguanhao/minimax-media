@@ -24,7 +24,8 @@ same command. Do not assume `$MM` survives between separate Bash calls. If
 
 Results are written to the **current working directory** by default; `--out-dir`
 overrides this. On success, stdout contains one absolute file path per line (or
-JSON with `--json`); progress and warnings go to stderr.
+JSON with `--json`); progress, warnings, and a `[summary]` statistics block go
+to stderr.
 
 ## Scope and hard rules
 
@@ -273,11 +274,40 @@ $MM status <task_id> --wait --download --out-dir "$PWD"
 for 7 days. Do **not** automatically retry a timed-out `image`/`edit` call or a
 video-create call: image generation is non-idempotent and may already be billed.
 
+## Task statistics and cost estimates
+
+The CLI prints a `[summary]` block to stderr after every completed image or
+video task and includes the same object under `summary` in `--json`. Add
+`--json` whenever you need to report precise stats, then summarize:
+
+- model, `request_id` or `task_id`, and status;
+- image count and pixel sizes, or video resolution/ratio/requested duration/
+  actual file duration/fps/codecs;
+- usage: token counts, input/output seconds, input image count;
+- saved file paths and sizes (bytes + human-readable), plus elapsed time;
+- estimated cost and currency when available.
+
+Example:
+
+```text
+[summary] video model=MiniMax-H3 task=... status=succeeded files=1 total=509.8 KB elapsed=136.2s
+[summary] resolution=768P ratio=1:1 requested=4s actual=768x768 24fps 4.458s h264 audio=none
+[summary] usage total_tokens=260392 total_seconds=8 input_seconds=4 output_seconds=4 ...
+[summary] file=/path/video.mp4 (509.8 KB, 768x768, 4.458s)
+[summary] cost=≈¥4.00 (estimated list price; verify in MiniMax console)
+```
+
+Cost is an **estimate** computed from MiniMax's official list prices; the pricing
+date is in `summary.cost.pricing_date`. The API itself does not return billing
+amounts. Always tell the user the cost is an estimate and point them to the
+MiniMax console for the actual charge. If `summary.cost.estimated` is false or
+`amount` is null, say pricing is unavailable instead of inventing a number.
+
 ## After generation
 
 - Call the **Read tool on every absolute image path** returned, so the user sees
   the image and you can verify it looks right.
-- For videos, report the absolute path, file size, and task metadata. Do not
+- For videos, report the absolute path, file size, and the summary stats. Do not
   paste base64 or data URIs into the conversation.
 - Ask before running `open <path>`.
 
