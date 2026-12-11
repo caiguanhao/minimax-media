@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.env
+.DS_Store
+*.log
+
+# Generated media
+minimax-*.jpg
+minimax-*.jpeg
+minimax-*.png
+minimax-*.webp
+minimax-*.mp4
+minimax-*.mov
