@@ -121,7 +121,7 @@ Say "silent" or "no audio" to add `--no-audio`. Say "add an AIGC watermark" to a
 
 **Say in Claude Code:**
 
-> Animate `@dancers.jpg` into a 6-second video: contemporary dance, the people in the picture are performing contemporary dance, the camera slowly pushes in.
+> Animate [`@dancers.jpg`](https://github.com/user-attachments/assets/c173acb5-4ac3-495f-9c80-2697ab56360c) into a 6-second video: contemporary dance, the people in the picture are performing contemporary dance, the camera slowly pushes in.
 
 **Claude runs:**
 
@@ -137,7 +137,7 @@ First-frame mode follows the input image's aspect ratio; the CLI sends `ratio=ad
 
 **Say in Claude Code:**
 
-> Morph `@child.jpg` into `@adult.jpg` over 8 seconds: a little girl grows up, locked-off camera, soft natural light.
+> Morph [`@child.jpg`](https://github.com/user-attachments/assets/3ec07874-dab7-4cc4-942d-5e2a4bec117a) into [`@adult.jpg`](https://github.com/user-attachments/assets/46b26453-8483-4d89-9d33-f7d73ab3f2cd) over 8 seconds: a little girl grows up, locked-off camera, soft natural light.
 
 **Claude runs:**
 
@@ -151,14 +151,14 @@ python3 -I scripts/minimax_media.py video \
 
 **Say in Claude Code:**
 
-> Use `@person1.jpg` and `@person2.jpg` as the character references and `@dance.mp4` as the motion reference. Generate an 8-second 2K 16:9 video: the character performs street dance, following the motion in reference video 1.
+> Use [`@person1.png`](https://github.com/user-attachments/assets/9be4cb7b-ec62-44ae-a2bb-161631dbc22c) and [`@person2.png`](https://github.com/user-attachments/assets/cee35198-6f38-4fcc-8245-2df8f4dcb991) as the character references and [`@dance.mp4`](https://github.com/user-attachments/assets/6a46c819-02b3-41c0-b3f2-f004a69d27e4) as the motion reference. Generate an 8-second 2K 16:9 video: the character performs street dance, following the motion in reference video 1.
 
 **Claude runs:**
 
 ```bash
 python3 -I scripts/minimax_media.py video \
   --prompt "The character performs street dance, following the motion in reference video 1; character appearance follows reference images 1 and 2" \
-  --reference-image person1.jpg --reference-image person2.jpg \
+  --reference-image person1.png --reference-image person2.png \
   --reference-video dance.mp4 \
   --model MiniMax-H3 --resolution 2K --ratio 16:9 --duration 8
 ```
